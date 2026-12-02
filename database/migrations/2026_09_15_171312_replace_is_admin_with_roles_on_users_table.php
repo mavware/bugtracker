@@ -13,18 +13,49 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::table('users', function (Blueprint $table) {
-            // An account holds any number of roles; a JSON list keeps them on
-            // the row, since a role is an enum case rather than a record.
-            $table->json('roles')->nullable()->after('email_verified_at');
-        });
+        if (! Schema::hasColumn('users', 'roles')) {
+            Schema::table('users', function (Blueprint $table) {
+                // An account holds any number of roles; a JSON list keeps them on
+                // the row, since a role is an enum case rather than a record.
+                $table->json('roles')->nullable()->after('email_verified_at');
+            });
+        }
 
-        DB::table('users')->where('is_admin', false)->update(['roles' => json_encode([UserRole::Homeowner->value])]);
-        DB::table('users')->where('is_admin', true)->update(['roles' => json_encode([UserRole::Admin->value])]);
+        if (Schema::hasColumn('users', 'is_admin')) {
+            DB::table('users')
+                ->whereNull('roles')
+                ->where('is_admin', false)
+                ->update(['roles' => json_encode([UserRole::Homeowner->value])]);
+            DB::table('users')
+                ->whereNull('roles')
+                ->where('is_admin', true)
+                ->update(['roles' => json_encode([UserRole::Admin->value])]);
+        }
+
+        if (Schema::hasColumn('users', 'role')) {
+            foreach (UserRole::cases() as $role) {
+                DB::table('users')
+                    ->whereNull('roles')
+                    ->where('role', $role->value)
+                    ->update(['roles' => json_encode([$role->value])]);
+            }
+        }
+
+        DB::table('users')
+            ->whereNull('roles')
+            ->update(['roles' => json_encode([UserRole::Homeowner->value])]);
 
         Schema::table('users', function (Blueprint $table) {
             $table->json('roles')->nullable(false)->change();
-            $table->dropColumn('is_admin');
+
+            $columnsToDrop = array_values(array_filter(
+                ['is_admin', 'role'],
+                fn (string $column): bool => Schema::hasColumn('users', $column),
+            ));
+
+            if ($columnsToDrop !== []) {
+                $table->dropColumn($columnsToDrop);
+            }
         });
     }
 
@@ -33,14 +64,18 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::table('users', function (Blueprint $table) {
-            $table->boolean('is_admin')->default(false)->after('email_verified_at');
-        });
+        if (! Schema::hasColumn('users', 'is_admin')) {
+            Schema::table('users', function (Blueprint $table) {
+                $table->boolean('is_admin')->default(false)->after('email_verified_at');
+            });
+        }
 
-        DB::table('users')->whereJsonContains('roles', UserRole::Admin->value)->update(['is_admin' => true]);
+        if (Schema::hasColumn('users', 'roles')) {
+            DB::table('users')->whereJsonContains('roles', UserRole::Admin->value)->update(['is_admin' => true]);
 
-        Schema::table('users', function (Blueprint $table) {
-            $table->dropColumn('roles');
-        });
+            Schema::table('users', function (Blueprint $table) {
+                $table->dropColumn('roles');
+            });
+        }
     }
 };
